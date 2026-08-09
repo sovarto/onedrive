@@ -2060,16 +2060,17 @@ class SyncEngine {
 				if (itemDB.idInLocalDatabase(driveIdToQuery, itemIdToQuery)) {
 					// The entries are in our DB, but we need to use our Drive details to compute the actual local path the the point of the 'remote' record and DB Tie Record
 					Item remoteEntryItem;
-					itemDB.selectByRemoteEntryByName(sharedFolderName, remoteEntryItem);
-
-					// Use the 'remote' item type DB entry to calculate the local path of this item, which then will match the path online for this Shared Folder
-					string computedLocalPathToQuery = computeItemPath(remoteEntryItem.driveId, remoteEntryItem.id);
-					// If we have a computed path, use it, else use 'sharedFolderName'
-					if (!computedLocalPathToQuery.empty) {
-						// computedLocalPathToQuery is not empty
-						pathToQuery = computedLocalPathToQuery;
-					} else {
-						// computedLocalPathToQuery is empty
+					if (itemDB.selectRemoteTypeByRemoteDriveId(driveIdToQuery, itemIdToQuery, remoteEntryItem)) {
+						// Use the matching 'remote' item type DB entry to calculate the local path of this item, which then will match the path online for this Shared Folder
+						string computedLocalPathToQuery = computeItemPath(remoteEntryItem.driveId, remoteEntryItem.id);
+						// If we have a computed path, use it, else use 'sharedFolderName'
+						if (!computedLocalPathToQuery.empty) {
+							// computedLocalPathToQuery is not empty
+							pathToQuery = computedLocalPathToQuery;
+						}
+					}
+					if (pathToQuery.empty) {
+						// A matching remote entry or computed path was not found
 						pathToQuery = sharedFolderName;
 					}
 				} else {
