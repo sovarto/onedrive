@@ -36,6 +36,10 @@ Sovarto's `onedrive` over Fedora's, but does not downgrade an already installed
 higher version. Workflow run number and attempt order releases of the same
 upstream version. After setup, use `sudo dnf update onedrive` normally.
 
+Sovarto RPM upgrades request a restart of running `onedrive.service` user
+monitors through Fedora's systemd transaction hooks. They do not start inactive
+monitors or request a resync.
+
 Check `systemctl --user show onedrive -p ExecStart` before restarting. If a
 local override points at a manually installed binary, remove or adjust that
 override to use `/usr/bin/onedrive`, then run:

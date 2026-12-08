@@ -80,6 +80,11 @@ install -D -m 0644 contrib/systemd/onedrive@.service %{buildroot}%{_unitdir}/one
 install -D -m 0644 contrib/systemd/onedrive.service %{buildroot}%{_userunitdir}/onedrive.service
 %endif
 
+%if 0%{?sovarto_restart_user_service} && 0%{?with_systemd}
+%posttrans
+%systemd_user_posttrans_with_restart onedrive.service
+%endif
+
 %clean
 
 %files

@@ -15,6 +15,7 @@ mkdir -p "$topdir/SOURCES" "$topdir/SPECS"
 archive="$topdir/SOURCES/v$version.tar.gz"
 git archive --format=tar.gz --prefix="onedrive-$version/" "$commit" > "$archive"
 git show "$commit:$spec" | sed -E \
-    "s/^Release:.*/Release:    1.fork.${RPM_BUILD_NUMBER}.${RPM_BUILD_ATTEMPT}.g${commit:0:12}%{?dist}/" \
+    -e '1i%global sovarto_restart_user_service 1' \
+    -e "s/^Release:.*/Release:    1.fork.${RPM_BUILD_NUMBER}.${RPM_BUILD_ATTEMPT}.g${commit:0:12}%{?dist}/" \
     > "$topdir/SPECS/onedrive.spec"
 rpmbuild -bs --nodeps --define "_topdir $topdir" "$topdir/SPECS/onedrive.spec"
