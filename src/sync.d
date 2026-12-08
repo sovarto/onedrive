@@ -163,6 +163,66 @@ private enum LocalMoveTargetDisposition {
 	unrepresentableOnline
 }
 
+enum FailedMoveRecoveryAction {
+	acceptDestination,
+	recoverFromRemote,
+	retryMove
+}
+
+FailedMoveRecoveryAction selectFailedMoveRecoveryAction(bool sourceExists, bool destinationExists) {
+	if (!sourceExists && destinationExists) return FailedMoveRecoveryAction.acceptDestination;
+	if (!sourceExists) return FailedMoveRecoveryAction.recoverFromRemote;
+	return FailedMoveRecoveryAction.retryMove;
+}
+
+bool remoteItemMatchesDeleteCandidate(const Item deleteCandidate, const JSONValue remoteItem) {
+	if (remoteItem.type() != JSONType.object) return false;
+	if (("id" in remoteItem) == null || ("name" in remoteItem) == null
+		|| ("parentReference" in remoteItem) == null) return false;
+	if (remoteItem["parentReference"].type() != JSONType.object
+		|| ("id" in remoteItem["parentReference"]) == null) return false;
+
+	return remoteItem["id"].str == deleteCandidate.id
+		&& remoteItem["name"].str == deleteCandidate.name
+		&& remoteItem["parentReference"]["id"].str == deleteCandidate.parentId;
+}
+
+unittest {
+	assert(selectFailedMoveRecoveryAction(false, true) == FailedMoveRecoveryAction.acceptDestination);
+	assert(selectFailedMoveRecoveryAction(false, false) == FailedMoveRecoveryAction.recoverFromRemote);
+	assert(selectFailedMoveRecoveryAction(true, false) == FailedMoveRecoveryAction.retryMove);
+	assert(selectFailedMoveRecoveryAction(true, true) == FailedMoveRecoveryAction.retryMove);
+
+	Item deleteCandidate;
+	deleteCandidate.id = "item-id";
+	deleteCandidate.name = "report.xlsx";
+	deleteCandidate.parentId = "old-parent-id";
+
+	auto unchangedItem = JSONValue([
+		"id": JSONValue("item-id"),
+		"name": JSONValue("report.xlsx"),
+		"parentReference": JSONValue(["id": JSONValue("old-parent-id")])
+	]);
+	assert(remoteItemMatchesDeleteCandidate(deleteCandidate, unchangedItem));
+
+	auto movedItem = JSONValue([
+		"id": JSONValue("item-id"),
+		"name": JSONValue("report.xlsx"),
+		"parentReference": JSONValue(["id": JSONValue("new-parent-id")])
+	]);
+	assert(!remoteItemMatchesDeleteCandidate(deleteCandidate, movedItem));
+
+	auto renamedItem = JSONValue([
+		"id": JSONValue("item-id"),
+		"name": JSONValue("renamed-report.xlsx"),
+		"parentReference": JSONValue(["id": JSONValue("old-parent-id")])
+	]);
+	assert(!remoteItemMatchesDeleteCandidate(deleteCandidate, renamedItem));
+
+	auto incompleteItem = JSONValue(["id": JSONValue("item-id")]);
+	assert(!remoteItemMatchesDeleteCandidate(deleteCandidate, incompleteItem));
+}
+
 class SyncEngine {
 	// Class Variables
 	ApplicationConfig appConfig;
@@ -4551,9 +4611,9 @@ class SyncEngine {
 		SysTime changedOneDriveItemModifiedTime = changedOneDriveItem.mtime;
 		changedOneDriveItemModifiedTime.fracSecs = Duration.zero;
 
-		// Did the eTag change?
-		if (existingDatabaseItem.eTag != changedOneDriveItem.eTag) {
-			// The eTag has changed to what we previously cached
+		// A move must be reconciled even if Microsoft returns an unchanged eTag.
+		bool itemPathChanged = existingItemPath != changedItemPath;
+		if ((existingDatabaseItem.eTag != changedOneDriveItem.eTag) || itemPathChanged) {
 			if (existingItemPath != changedItemPath) {
 				// Log that we are changing / moving an item to a new name
 				addLogEntry("Moving " ~ existingItemPath ~ " to " ~ changedItemPath);
@@ -4612,10 +4672,34 @@ class SyncEngine {
 								setLocalPathTimestamp(dryRun, changedItemPath, changedOneDriveItem.mtime);
 							}
 						} else {
-							// Rename failed - do NOT track as moved, do NOT touch timestamps on the target path
-							addLogEntry("ERROR: Local rename failed; item will not be treated as moved: " ~ to!string(existingItemPath) ~ " -> " ~ to!string(changedItemPath), ["error", "notify"]);
-							// We need to return here and stop processing this JSON item ...
-							return;
+							// The filesystem may have changed concurrently while rename() was attempted.
+							bool sourceStillExists = exists(existingItemPath);
+							bool destinationExists = exists(changedItemPath);
+
+							final switch (selectFailedMoveRecoveryAction(sourceStillExists, destinationExists)) {
+							case FailedMoveRecoveryAction.acceptDestination:
+								// The requested move already completed through another local event or process.
+								addLogEntry("Local move destination exists after rename failure; accepting the completed move: " ~ to!string(existingItemPath) ~ " -> " ~ to!string(changedItemPath));
+								itemWasMoved = true;
+								if (changedOneDriveItem.type == ItemType.file) {
+									setLocalPathTimestamp(dryRun, changedItemPath, changedOneDriveItem.mtime);
+								}
+								break;
+							case FailedMoveRecoveryAction.recoverFromRemote:
+								// Do not leave a stale DB path that a consistency scan can misclassify as a local delete.
+								addLogEntry("WARNING: Both local move paths are missing after rename failure; scheduling recovery from Microsoft OneDrive: " ~ to!string(changedItemPath), ["notify"]);
+								itemDB.deleteById(existingDatabaseItem.driveId, existingDatabaseItem.id);
+								if ((changedOneDriveItem.type == ItemType.file) || ((changedOneDriveItem.type == ItemType.remote) && (changedOneDriveItem.remoteType == ItemType.file))) {
+									fileJSONItemsToDownload ~= onedriveJSONItem;
+								} else if ((changedOneDriveItem.type == ItemType.dir) || ((changedOneDriveItem.type == ItemType.remote) && (changedOneDriveItem.remoteType == ItemType.dir))) {
+									handleLocalDirectoryCreation(changedOneDriveItem, changedItemPath, onedriveJSONItem);
+								}
+								return;
+							case FailedMoveRecoveryAction.retryMove:
+								// The old path still exists and remains consistent with the current DB record.
+								addLogEntry("ERROR: Local rename failed; retaining the existing local and database path for a later retry: " ~ to!string(existingItemPath) ~ " -> " ~ to!string(changedItemPath), ["error", "notify"]);
+								return;
+							}
 						}
 					} else {
 						// --dry-run situation - the actual rename did not occur - but we need to track like it did
@@ -12994,8 +13078,6 @@ class SyncEngine {
 		} else {
 			// Is this a --download-only operation?
 			if (!appConfig.getValueBool("download_only")) {
-				// Process the delete - delete the object online
-				addLogEntry("Deleting item from Microsoft OneDrive: " ~ path, fileTransferNotifications());
 				bool flagAsBigDelete = false;
 
 				Item[] children;
@@ -13082,17 +13164,13 @@ class SyncEngine {
 							// Set actualItemToDelete to this data
 							actualItemToDelete = remoteShortcutLinkItem;
 
-							// Delete the shortcut reference in the local database
 							if (appConfig.accountType == "personal") {
 								// Personal Shared Folder deletion message
-								if (debugLogging) {addLogEntry("Deleted OneDrive Personal Shared Folder 'Shortcut Link'", ["debug"]);}
+								if (debugLogging) {addLogEntry("Selected OneDrive Personal Shared Folder 'Shortcut Link' for deletion", ["debug"]);}
 							} else {
 								// Business Shared Folder deletion message
-								if (debugLogging) {addLogEntry("Deleted OneDrive Business Shared Folder 'Shortcut Link'", ["debug"]);}
+								if (debugLogging) {addLogEntry("Selected OneDrive Business Shared Folder 'Shortcut Link' for deletion", ["debug"]);}
 							}
-
-							// Perform action deletion from database
-							itemDB.deleteById(remoteShortcutLinkItem.driveId, remoteShortcutLinkItem.id);
 						} else {
 							// No data was returned, use the original data
 							actualItemToDelete = itemToDelete;
@@ -13110,6 +13188,31 @@ class SyncEngine {
 						// Create new OneDrive API Instance
 						uploadDeletedItemOneDriveApiInstance = new OneDriveApi(appConfig);
 						uploadDeletedItemOneDriveApiInstance.initialise();
+
+						// The DB item may have moved or been renamed online since the local delete was queued.
+						JSONValue currentRemoteItem = uploadDeletedItemOneDriveApiInstance.getPathDetailsById(
+							actualItemToDelete.driveId, actualItemToDelete.id);
+						if (!remoteItemMatchesDeleteCandidate(actualItemToDelete, currentRemoteItem)) {
+							addLogEntry(
+								"WARNING: Cancelled remote delete because the item no longer matches the queued database path: " ~ path,
+								["notify"]);
+							uploadDeletedItemOneDriveApiInstance.releaseCurlEngine();
+							uploadDeletedItemOneDriveApiInstance = null;
+
+							bool canAutoReconcile = (actualItemToDelete.driveId == itemToDelete.driveId)
+								&& (actualItemToDelete.id == itemToDelete.id)
+								&& !(appConfig.getValueBool("local_first") && appConfig.getValueBool("mirror_local_state"));
+							if (canAutoReconcile) {
+								addLogEntry("Reconciling the moved or renamed item from its current Microsoft OneDrive metadata: " ~ path);
+								processDeltaJSONItem(currentRemoteItem, 1, 1, 1, false);
+								processDownloadActivities();
+							} else if (debugLogging) {
+								addLogEntry("Automatic stale delete reconciliation is not applicable to this item or sync mode", ["debug"]);
+							}
+							return;
+						}
+
+						addLogEntry("Deleting item from Microsoft OneDrive: " ~ path, fileTransferNotifications());
 
 						if (!permanentDelete) {
 							// Perform the delete via the default OneDrive API instance
@@ -13146,12 +13249,15 @@ class SyncEngine {
 					// Delete the reference in the local database - use the original input, but only after a successful remote delete
 					if (onlineDeleteCompleted) {
 						itemDB.deleteById(itemToDelete.driveId, itemToDelete.id);
+						if (remoteShortcutLinkItem.type == ItemType.remote) {
+							itemDB.deleteById(remoteShortcutLinkItem.driveId, remoteShortcutLinkItem.id);
+						}
 					} else {
 						addLogEntry("WARNING: Retaining local database entry because remote delete did not complete: " ~ path);
 					}
 
 					// Was the original item a 'Shared Folder' ?
-					if (remoteShortcutLinkItem.type == ItemType.remote) {
+					if (onlineDeleteCompleted && (remoteShortcutLinkItem.type == ItemType.remote)) {
 						// Are there any other 'children' for itemToDelete parent ... this parent may have other Shared Folders added to our account that we have not removed ..
 						Item[] remainingChildren;
 						remainingChildren ~= itemDB.selectChildren(itemToDelete.driveId, itemToDelete.parentId);
