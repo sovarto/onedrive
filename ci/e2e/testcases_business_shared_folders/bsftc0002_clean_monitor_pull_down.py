@@ -146,15 +146,30 @@ class BusinessSharedFolderTestCase0002CleanMonitorPullDown(E2ETestCase):
 
         follow_up_text = follow_up_log.read_text(encoding="utf-8", errors="replace")
         self_moves = re.findall(r"Moving \./([^\n]+) to \1$", follow_up_text, re.MULTILINE)
+        nested_shares = ("Data/BSF_CORE", "Data/BSF_MIXED_FILES")
+        missing_share_scans = [
+            path for path in nested_shares
+            if f"Syncing this OneDrive Business Shared Folder: {path}\n" not in follow_up_text
+        ]
+        false_root_moves = [
+            path for path in nested_shares
+            if f"Moving ./{path.rsplit('/', 1)[-1]} to {path}\n" in follow_up_text
+        ]
         details["follow_up_returncode"] = follow_up.returncode
         details["self_moves"] = self_moves
-        if follow_up.returncode != 0 or "Syncing this OneDrive Business Shared Folder:" not in follow_up_text:
+        details["missing_share_scans"] = missing_share_scans
+        details["false_root_moves"] = false_root_moves
+        if follow_up.returncode != 0 or missing_share_scans:
             return self.fail_result(
-                self.case_id, self.name, "Follow-up sync did not process Business shared folders", artifacts, details
+                self.case_id, self.name, "Follow-up sync did not process the nested Business shares", artifacts, details
             )
         if self_moves:
             return self.fail_result(
                 self.case_id, self.name, "Follow-up sync attempted to move shared folders onto themselves", artifacts, details
+            )
+        if false_root_moves:
+            return self.fail_result(
+                self.case_id, self.name, "Follow-up sync mistook owner roots for local shortcut paths", artifacts, details
             )
 
         return self.pass_result(self.case_id, self.name, artifacts, details)

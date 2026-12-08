@@ -3636,7 +3636,12 @@ class SyncEngine {
 					}
 
 					// Calculate the existing path
-					string existingItemPath = computeItemPath(queryDriveID, queryParentID) ~ "/" ~ existingDatabaseItem.name;
+					bool isSelectedBusinessShareRoot = (appConfig.accountType == "business") &&
+						generatedSimulatedDeltaResponse && sharedFolderDeltaGeneration &&
+						(thisItemId == currentSharedFolderOwnerItemId) &&
+						(buildNormalizedPath(newItemPath) == buildNormalizedPath(currentSharedFolderLogicalPath));
+					string existingItemPath = isSelectedBusinessShareRoot ? newItemPath :
+						computeItemPath(queryDriveID, queryParentID) ~ "/" ~ existingDatabaseItem.name;
 					if (debugLogging) {addLogEntry("existingItemPath calculated full path is: " ~ existingItemPath, ["debug"]);}
 
 					// Ensure that this path exists if this is an 'existing' database item entry exists
