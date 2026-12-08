@@ -31,7 +31,10 @@ jobs:
         env:
           RPM_BUILD_NUMBER: ${{ github.run_number }}
           RPM_BUILD_ATTEMPT: ${{ github.run_attempt }}
-        run: bash contrib/spec/build-fork-srpm.sh "$RUNNER_TEMP/onedrive-rpm"
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          bash contrib/spec/build-fork-srpm.sh "$RUNNER_TEMP/onedrive-rpm"
 
       - name: Build and test binary RPM
         shell: bash
