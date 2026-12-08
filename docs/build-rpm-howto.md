@@ -6,34 +6,35 @@ These instructions should also be applicable for RedHat & Fedora platforms, or a
 
 ## Sovarto fork updates on Fedora
 
-The `Build fork RPMs` workflow submits the committed `master` source to the
-`@sovarto/onedrive` Fedora COPR group project. COPR builds and signs the `onedrive`
-RPM and publishes DNF metadata. This channel currently targets Fedora 45 x86_64.
+The `Build fork RPMs` workflow builds the committed `master` source on Fedora,
+signs the `onedrive` RPM and DNF metadata, and publishes them to GitHub Pages.
+This channel currently targets Fedora 45 x86_64.
 
 ### Publisher setup (once)
 
-1. Create a public [COPR project](https://copr.fedorainfracloud.org/) named
-        `onedrive` under the `sovarto` group and enable the `fedora-45-x86_64` chroot.
-2. Add the COPR API configuration as the `COPR_CONFIG` Actions secret in the
-        `sovarto/onedrive` fork. Use the API configuration of a user with build
-        access to the COPR group project. Do not commit the configuration or token.
+1. Set the Pages source to GitHub Actions in `sovarto/onedrive`.
+2. Set `RPM_SIGNING_KEY` to a dedicated, ASCII-armored OpenPGP signing secret
+        key usable non-interactively, and set the `RPM_SIGNING_FINGERPRINT` Actions
+        variable to its full uppercase fingerprint. Keep an offline backup and
+        never commit the secret key.
 3. Push to the fork's `master`, or run `Build fork RPMs` manually from
-        `master`. Wait for a successful COPR build before enabling the repository.
+        `master`. Wait for a successful Pages deployment before enabling the repository.
 
 ### Enable and update
 
 ```bash
-sudo dnf copr enable @sovarto/onedrive
-sudo dnf upgrade --refresh onedrive
+sudo dnf config-manager addrepo --from-repofile=https://sovarto.github.io/onedrive/sovarto-onedrive.repo
+sudo dnf update --refresh onedrive
 ```
 
-Keep COPR's package signature verification enabled. The RPM uses the same name
-and package-managed paths as Fedora's `onedrive`. Within a given upstream
-version, the workflow run number and attempt order the fork releases. A newer
-Fedora package can still win on version; to prefer the fork, set `priority=10`
-and `includepkgs=onedrive` in the enabled COPR repo stanza (Fedora defaults to
-priority 99). This does not downgrade a package already installed at a higher
-version.
+At DNF's first trust prompts, verify the signing key fingerprint:
+`C9CCA23F537DB4A6F58647FF2CACE3FD34AED8BB`. Keep package and metadata signature
+verification enabled.
+
+The RPM uses Fedora's package name and managed paths. The repository prefers
+Sovarto's `onedrive` over Fedora's, but does not downgrade an already installed
+higher version. Workflow run number and attempt order releases of the same
+upstream version. After setup, use `sudo dnf update onedrive` normally.
 
 Check `systemctl --user show onedrive -p ExecStart` before restarting. If a
 local override points at a manually installed binary, remove or adjust that

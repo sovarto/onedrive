@@ -19,7 +19,9 @@ jobs:
     container: fedora:45
     steps:
       - name: Install packaging tools
-        run: dnf -y install git rpm-build copr-cli gzip tar
+        run: >-
+          dnf -y install git rpm-build rpm-sign createrepo_c gnupg2 gzip tar gcc make
+          ldc sqlite-devel libcurl-devel dbus-devel libnotify-devel systemd-rpm-macros pkgconf-pkg-config
 
       - uses: actions/checkout@v4
         with:
@@ -31,17 +33,59 @@ jobs:
           RPM_BUILD_ATTEMPT: ${{ github.run_attempt }}
         run: bash contrib/spec/build-fork-srpm.sh "$RUNNER_TEMP/onedrive-rpm"
 
-      - name: Submit to COPR and wait for the result
-        env:
-          COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
+      - name: Build and test binary RPM
         shell: bash
         run: |
           set -euo pipefail
-          : "${COPR_CONFIG:?Configure the COPR_CONFIG repository secret}"
-          umask 077
-          config=$(mktemp)
-          trap 'rm -f "$config"' EXIT
-          printf '%s\n' "$COPR_CONFIG" > "$config"
-          srpms=("$RUNNER_TEMP"/onedrive-rpm/SRPMS/*.src.rpm)
-          [[ ${#srpms[@]} == 1 && -f ${srpms[0]} ]]
-          copr-cli --config "$config" build --chroot fedora-45-x86_64 '@sovarto/onedrive' "${srpms[0]}"
+          topdir="$RUNNER_TEMP/onedrive-rpm"
+          rpmbuild --rebuild --define "_topdir $topdir" "$topdir"/SRPMS/*.src.rpm
+          repo="$RUNNER_TEMP/site/fedora/45/x86_64"
+          mkdir -p "$repo"
+          rpms=("$topdir"/RPMS/x86_64/onedrive-[0-9]*.x86_64.rpm)
+          [[ ${#rpms[@]} == 1 && -f ${rpms[0]} ]]
+          cp "${rpms[0]}" "$repo/"
+          dnf -y install "$repo"/*.rpm
+          /usr/bin/onedrive --version
+
+      - name: Sign and index repository
+        env:
+          RPM_SIGNING_KEY: ${{ secrets.RPM_SIGNING_KEY }}
+          RPM_SIGNING_FINGERPRINT: ${{ vars.RPM_SIGNING_FINGERPRINT }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${RPM_SIGNING_KEY:?Configure the RPM_SIGNING_KEY repository secret}"
+          [[ $RPM_SIGNING_FINGERPRINT =~ ^[0-9A-F]{40}$ ]]
+          export GNUPGHOME
+          GNUPGHOME=$(mktemp -d)
+          trap 'gpgconf --kill all; rm -rf "$GNUPGHOME"' EXIT
+          printf '%s\n' "$RPM_SIGNING_KEY" | gpg --batch --import
+          unset RPM_SIGNING_KEY
+          site="$RUNNER_TEMP/site"
+          repo="$site/fedora/45/x86_64"
+          gpg --batch --armor --export "$RPM_SIGNING_FINGERPRINT" > "$site/RPM-GPG-KEY-sovarto-onedrive"
+          test -s "$site/RPM-GPG-KEY-sovarto-onedrive"
+          rpmsign --define '_openpgp_sign gpg' --key-id "$RPM_SIGNING_FINGERPRINT" --addsign "$repo"/*.rpm
+          rpm --import "$site/RPM-GPG-KEY-sovarto-onedrive"
+          rpm -Kv "$repo"/*.rpm
+          createrepo_c "$repo"
+          gpg --batch --local-user "$RPM_SIGNING_FINGERPRINT" --armor --detach-sign "$repo/repodata/repomd.xml"
+          gpg --verify "$repo/repodata/repomd.xml.asc" "$repo/repodata/repomd.xml"
+          cp contrib/spec/sovarto-onedrive.repo "$site/"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+
+  deploy:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: pages

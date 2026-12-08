@@ -1,0 +1,9 @@
+[sovarto-onedrive]
+name=Sovarto OneDrive for Fedora $releasever ($basearch)
+baseurl=https://sovarto.github.io/onedrive/fedora/$releasever/$basearch/
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://sovarto.github.io/onedrive/RPM-GPG-KEY-sovarto-onedrive
+priority=10
+includepkgs=onedrive
