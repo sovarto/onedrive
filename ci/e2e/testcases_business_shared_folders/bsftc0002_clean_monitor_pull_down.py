@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 
 from framework.base import E2ETestCase
@@ -128,5 +129,32 @@ class BusinessSharedFolderTestCase0002CleanMonitorPullDown(E2ETestCase):
         reason = manifest_failure_reason(validation)
         if reason:
             return self.fail_result(self.case_id, self.name, reason, artifacts, details)
+
+        follow_up_command = [context.onedrive_bin, "--sync", "--verbose", "--confdir", str(confdir)]
+        follow_up_log = layout.log_dir / "follow-up.log"
+        artifacts.append(str(follow_up_log))
+        with follow_up_log.open("w", encoding="utf-8") as log_fp:
+            follow_up = subprocess.run(
+                follow_up_command,
+                cwd=str(context.repo_root),
+                stdout=log_fp,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=1200,
+                check=False,
+            )
+
+        follow_up_text = follow_up_log.read_text(encoding="utf-8", errors="replace")
+        self_moves = re.findall(r"Moving \./([^\n]+) to \1$", follow_up_text, re.MULTILINE)
+        details["follow_up_returncode"] = follow_up.returncode
+        details["self_moves"] = self_moves
+        if follow_up.returncode != 0 or "Syncing this OneDrive Business Shared Folder:" not in follow_up_text:
+            return self.fail_result(
+                self.case_id, self.name, "Follow-up sync did not process Business shared folders", artifacts, details
+            )
+        if self_moves:
+            return self.fail_result(
+                self.case_id, self.name, "Follow-up sync attempted to move shared folders onto themselves", artifacts, details
+            )
 
         return self.pass_result(self.case_id, self.name, artifacts, details)

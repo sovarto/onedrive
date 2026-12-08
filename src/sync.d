@@ -4612,9 +4612,9 @@ class SyncEngine {
 		changedOneDriveItemModifiedTime.fracSecs = Duration.zero;
 
 		// A move must be reconciled even if Microsoft returns an unchanged eTag.
-		bool itemPathChanged = existingItemPath != changedItemPath;
+		bool itemPathChanged = buildNormalizedPath(existingItemPath) != buildNormalizedPath(changedItemPath);
 		if ((existingDatabaseItem.eTag != changedOneDriveItem.eTag) || itemPathChanged) {
-			if (existingItemPath != changedItemPath) {
+			if (itemPathChanged) {
 				// Log that we are changing / moving an item to a new name
 				addLogEntry("Moving " ~ existingItemPath ~ " to " ~ changedItemPath);
 				// Is the destination path empty .. or does something exist at that location?
