@@ -1,0 +1,47 @@
+name: Build fork RPMs
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-rpm
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'sovarto/onedrive' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    container: fedora:45
+    steps:
+      - name: Install packaging tools
+        run: dnf -y install git rpm-build copr-cli gzip tar
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build source RPM
+        env:
+          RPM_BUILD_NUMBER: ${{ github.run_number }}
+          RPM_BUILD_ATTEMPT: ${{ github.run_attempt }}
+        run: bash contrib/spec/build-fork-srpm.sh "$RUNNER_TEMP/onedrive-rpm"
+
+      - name: Submit to COPR and wait for the result
+        env:
+          COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${COPR_CONFIG:?Configure the COPR_CONFIG repository secret}"
+          umask 077
+          config=$(mktemp)
+          trap 'rm -f "$config"' EXIT
+          printf '%s\n' "$COPR_CONFIG" > "$config"
+          srpms=("$RUNNER_TEMP"/onedrive-rpm/SRPMS/*.src.rpm)
+          [[ ${#srpms[@]} == 1 && -f ${srpms[0]} ]]
+          copr-cli --config "$config" build --chroot fedora-45-x86_64 '@sovarto/onedrive' "${srpms[0]}"

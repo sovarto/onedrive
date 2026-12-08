@@ -4,6 +4,46 @@ The instructions below have been tested on the following systems:
 
 These instructions should also be applicable for RedHat & Fedora platforms, or any other RedHat RPM based distribution.
 
+## Sovarto fork updates on Fedora
+
+The `Build fork RPMs` workflow submits the committed `master` source to the
+`@sovarto/onedrive` Fedora COPR group project. COPR builds and signs the `onedrive`
+RPM and publishes DNF metadata. This channel currently targets Fedora 45 x86_64.
+
+### Publisher setup (once)
+
+1. Create a public [COPR project](https://copr.fedorainfracloud.org/) named
+        `onedrive` under the `sovarto` group and enable the `fedora-45-x86_64` chroot.
+2. Add the COPR API configuration as the `COPR_CONFIG` Actions secret in the
+        `sovarto/onedrive` fork. Use the API configuration of a user with build
+        access to the COPR group project. Do not commit the configuration or token.
+3. Push to the fork's `master`, or run `Build fork RPMs` manually from
+        `master`. Wait for a successful COPR build before enabling the repository.
+
+### Enable and update
+
+```bash
+sudo dnf copr enable @sovarto/onedrive
+sudo dnf upgrade --refresh onedrive
+```
+
+Keep COPR's package signature verification enabled. The RPM uses the same name
+and package-managed paths as Fedora's `onedrive`. Within a given upstream
+version, the workflow run number and attempt order the fork releases. A newer
+Fedora package can still win on version; to prefer the fork, set `priority=10`
+and `includepkgs=onedrive` in the enabled COPR repo stanza (Fedora defaults to
+priority 99). This does not downgrade a package already installed at a higher
+version.
+
+Check `systemctl --user show onedrive -p ExecStart` before restarting. If a
+local override points at a manually installed binary, remove or adjust that
+override to use `/usr/bin/onedrive`, then run:
+
+```bash
+systemctl --user daemon-reload
+systemctl --user restart onedrive
+```
+
 ## Prepare Package Development Environment
 
 ### Install Development Dependencies

@@ -16,6 +16,11 @@ contrib/systemd/onedrive@.service
 # Ignore everything in the .github folder
 .github/*
 
+!/.github/
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/fork-rpm.yaml
+
 # Allow actions/spelling in .github
 !.github/actions/spelling/
 
